@@ -1,0 +1,57 @@
+{
+  "name": "pi-codex-persistent",
+  "version": "0.1.0",
+  "author": "ZheNing Hu",
+  "type": "module",
+  "description": "Codex-style persistent mode for Pi. Set a global default, override it per session, and give long-running tasks a time limit.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/adlternative/pi-codex-persistent.git"
+  },
+  "homepage": "https://github.com/adlternative/pi-codex-persistent#readme",
+  "bugs": {
+    "url": "https://github.com/adlternative/pi-codex-persistent/issues"
+  },
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "pi-coding-agent",
+    "codex",
+    "openai-responses",
+    "persistent"
+  ],
+  "files": [
+    "extensions/codex-persistent.ts",
+    "lib/openai.ts",
+    "lib/persistent.md",
+    "lib/sleep.ts",
+    "LICENSE",
+    "third-party/codex/LICENSE",
+    "third-party/codex/NOTICE",
+    "README.md",
+    "README.zh-CN.md",
+    "docs/preview.png",
+    "docs/preview.zh-CN.png"
+  ],
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "preview": "pi --offline --no-approve --no-session --no-extensions --no-context-files -e ./",
+    "test": "node --test"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "typebox": "*"
+  },
+  "peerDependenciesMeta": {
+    "@earendil-works/pi-coding-agent": { "optional": true },
+    "typebox": { "optional": true }
+  },
+  "pi": {
+    "extensions": [
+      "./extensions/codex-persistent.ts"
+    ]
+  }
+}

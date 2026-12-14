@@ -1,0 +1,14 @@
+node_modules/
+*.tgz
+.DS_Store
+.pi/
+.env
+.env.*
+.npmrc
+npm-debug.log*
+auth.json
+models.json
+*.jsonl
+*.key
+*.pem
+*.p12

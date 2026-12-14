@@ -1,0 +1,11 @@
+Parts of lib/persistent.md and the optional waiting instructions in lib/sleep.ts are adapted from the GPT-6.3 Astra model catalog in OpenAI Codex, rust-v0.177.4.
+https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/models-manager/models.json
+
+The persistent instructions and turn budget text were combined. Tool names, progress updates and wake-up behavior were adapted for Pi. The Apache License 2.0 in this directory covers the upstream material.
+
+OpenAI Codex
+Copyright 2025 OpenAI
+
+This project includes code derived from [Ratatui](https://github.com/ratatui/ratatui), licensed under the MIT license.
+Copyright (c) 2016-2022 Florian Dehau
+Copyright (c) 2023-2025 The Ratatui Developers
