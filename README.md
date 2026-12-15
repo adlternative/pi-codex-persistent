@@ -1,51 +1,52 @@
 # pi-codex-persistent
 
-**English** · [简体中文](./README.zh-CN.md) · [Apache-2.0](./LICENSE)
+**English** · [简体中文](./README.zh-CN.md) · [npm](https://www.npmjs.com/package/pi-codex-persistent) · [Apache-2.0](./LICENSE)
 
-Add Codex-style persistent mode to [Pi](https://pi.dev/) for tasks that take several rounds of work. Type `/persistent` to toggle it in one session. With the local clock, `/persistent deadline 30m` gives each task a 30-minute limit.
+This extension adds Codex-style **persistent mode** to the [Pi coding agent](https://pi.dev/). It gives the model a clock and instructions to keep working toward your goal and verify the result.
 
-![Pi showing a 30-minute session limit, the Persistent command and its status in the footer](./docs/preview.png)
+For example, if a test still fails after the first fix, Pi can investigate, try another change and rerun the test without waiting for you to say “keep going.” You can set a time limit for each local task.
 
-## Install
+## Install from npm
 
-Requires Node.js 22.19.0 or later and the Pi CLI. Tested with Pi 1.9.0. Pi supplies the runtime dependencies.
+Requires Node.js 22.19.0 or later and the [Pi CLI](https://pi.dev/). Tested with Pi 1.9.0, which supplies the runtime dependencies.
 
-With GitHub SSH access to this repository, install directly from Git.
-
-```sh
-pi install git:git@github.com:adlternative/pi-codex-persistent
-```
-
-For a local checkout, run this command from the plugin directory.
-
-```sh
-pi install "$PWD"
-```
-
-<details>
-<summary>Install from npm when the package is available in your registry</summary>
+Run this in your terminal to install the extension for your Pi sessions.
 
 ```sh
 pi install npm:pi-codex-persistent
 ```
 
-</details>
+Restart Pi and enter `/persistent status`. On a fresh install, `Persistent OFF` means the extension loaded successfully. The mode is off by default.
 
-Choose one installation method. If you used the standalone `~/.pi/agent/extensions/codex-persistent.ts`, move it outside `extensions/` before installing to avoid duplicate commands.
+| Other npm options | Run in your terminal | Result |
+|---|---|---|
+| Download only | `npm pack pi-codex-persistent` | Saves a `.tgz` file in the current directory. |
+| Try it once | `pi -e npm:pi-codex-persistent` | Loads the extension for this run without changing your Pi package settings. |
+| Add a project dependency | `npm install pi-codex-persistent` | Installs it in your project. Start Pi there with `pi -e ./node_modules/pi-codex-persistent`. |
 
-## Use
+## Try it on a failing test
 
-Restart Pi and run `/persistent status`. If you see `Persistent OFF`, try the following example one line at a time.
+With a model selected in Pi, enter these commands one at a time.
 
 ```text
-/persistent
+/persistent on
 /persistent deadline 30m
-Run the tests. Fix any failures and rerun the affected tests. Tell me what still fails.
+/persistent status
 ```
 
-The footer shows `∞ Persistent ON` while enabled. Type `/persistent` again to turn it off. Command help and status messages follow your terminal language, with English as the fallback.
+Look for `∞ Persistent ON` in the footer. With the local clock, the status shows `Session limit 30m`. Each task in this session gets its own 30 minutes. OpenAI’s hosted clock uses its own deadline.
 
-The extension gives the model a clock and instructions to keep working toward your goal. It works with Pi chat providers that support system instructions and tool calls. Longer tasks can cost more. Sleep is optional and off by default.
+![Pi showing a 30-minute session limit, the Persistent command and its status in the footer](./docs/preview.png)
+
+Now give Pi a goal and a way to check it.
+
+> Run the tests. Find the cause of any failures, fix it and rerun the affected tests. Report what passed and anything that still fails.
+
+Keep Pi open while it works. Longer runs can cost more. Use `/persistent off` to disable the mode in this session and `/persistent deadline reset` to clear the time limit you set.
+
+## Commands
+
+The extension works with Pi chat providers that support system instructions and tool calls. Command help and status messages follow your terminal language, with English as the fallback. The optional Sleep tool is off by default.
 
 New sessions follow the **global default**, initially off. A choice made in the current session takes priority until you reset it.
 
@@ -107,25 +108,37 @@ The plugin creates an empty `~/.pi/agent/pi-codex-persistent.enabled` file for g
 </details>
 
 <details>
-<summary>Preview, npm installation and removal</summary>
+<summary>Install from source, preview changes or uninstall</summary>
 
-Use `pi list` to check the installation. Run `npm run preview` in this checkout for a temporary session with only this extension loaded. The preview follows your global default. Type `/persistent` to toggle it in the temporary session. Checking status and toggling are local. Normal prompts still contact your configured provider, even with `--offline`.
+Use `pi list` to check which packages Pi manages. Choose one installation method to avoid duplicate commands. If you used the standalone `~/.pi/agent/extensions/codex-persistent.ts`, move it outside `extensions/` before installing.
 
-To install from a sibling project with npm, use the checkout path.
+To install from GitHub over SSH, run this in your terminal.
+
+```sh
+pi install git:git@github.com:adlternative/pi-codex-persistent
+```
+
+To use a local checkout, run this from the plugin root.
+
+```sh
+pi install "$PWD"
+```
+
+To install from a sibling directory, run these commands in your project.
 
 ```sh
 npm install ../pi-codex-persistent
 pi -e ./node_modules/pi-codex-persistent
 ```
 
-Once the package is available in your registry, you can use `npm install pi-codex-persistent` for the project dependency. Load it with `pi -e ./node_modules/pi-codex-persistent`.
+Run `npm run preview` in the plugin checkout for a temporary session with only this extension loaded. The preview follows your global default. Type `/persistent` to toggle it. Checking status and toggling are local. Normal prompts still contact your configured provider, even with `--offline`.
 
 | Installation | Remove with | Where |
 |---|---|---|
+| Pi-managed npm package | `pi remove npm:pi-codex-persistent` | Terminal |
+| Project dependency | `npm uninstall pi-codex-persistent` | Project root |
 | Git repository | `pi remove git:git@github.com:adlternative/pi-codex-persistent` | Terminal |
 | Local checkout | `pi remove "$PWD"` | Plugin root |
-| Project dependency | `npm uninstall pi-codex-persistent` | Project root |
-| Pi-managed npm package | `pi remove npm:pi-codex-persistent` | Terminal |
 
 </details>
 

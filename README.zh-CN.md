@@ -1,51 +1,52 @@
 # pi-codex-persistent
 
-[English](./README.md) · **简体中文** · [Apache-2.0](./LICENSE)
+[English](./README.md) · **简体中文** · [npm](https://www.npmjs.com/package/pi-codex-persistent) · [Apache-2.0](./LICENSE)
 
-为 [Pi](https://pi.dev/) 加入 Codex 风格的持续模式，让模型能多轮推进同一项任务。输入 `/persistent` 切换当前会话的开关。使用本地时钟时，`/persistent deadline 30m` 为每轮任务设置 30 分钟时限。
+这个扩展为 [Pi 编程助手](https://pi.dev/) 加入了 Codex 风格的**持续模式**。开启后，扩展会给模型提供时钟，提示它围绕你的目标继续工作，并验证结果。
 
-![Pi 中的 30 分钟会话时限、持续模式命令和底栏标记](./docs/preview.zh-CN.png)
+例如，第一次修复后测试仍然失败，Pi 可以继续排查原因、调整代码并重新跑测试，省去你反复输入“继续”的麻烦。你还可以为每轮本地任务设置时限。
 
-## 安装
+## 从 npm 安装
 
-需要 Node.js 22.19.0 或更高版本和 Pi CLI。已在 Pi 1.9.0 上验证，Pi 自带运行依赖。
+需要 Node.js 22.19.0 或更高版本和 [Pi CLI](https://pi.dev/)。已在 Pi 1.9.0 上验证，Pi 自带运行依赖。
 
-如果你有该仓库的 GitHub SSH 访问权限，可以直接从 Git 安装。
-
-```sh
-pi install git:git@github.com:adlternative/pi-codex-persistent
-```
-
-如果已有本地源码，也可以在插件仓库根目录执行以下命令。
-
-```sh
-pi install "$PWD"
-```
-
-<details>
-<summary>npm 仓库已提供这个包时，从 npm 安装</summary>
+在终端运行这条命令，让 Pi 从 npm 安装扩展，供你的各个会话使用。
 
 ```sh
 pi install npm:pi-codex-persistent
 ```
 
-</details>
+重启 Pi，在会话中输入 `/persistent status`。首次安装看到 `Persistent OFF` 就说明扩展已加载，持续模式默认关闭。
 
-安装方式任选一种。如果之前使用单文件版 `~/.pi/agent/extensions/codex-persistent.ts`，请在安装前把它移到 `extensions/` 目录之外，以免重复注册命令。
+| 其他 npm 用法 | 在终端执行 | 结果 |
+|---|---|---|
+| 只下载压缩包 | `npm pack pi-codex-persistent` | 将 `.tgz` 文件保存到当前目录。 |
+| 临时试用 | `pi -e npm:pi-codex-persistent` | 仅本次启动时加载，Pi 的包配置保持不变。 |
+| 作为项目依赖 | `npm install pi-codex-persistent` | 安装到当前项目。之后在项目根目录用 `pi -e ./node_modules/pi-codex-persistent` 启动 Pi。 |
 
-## 使用
+## 让 Pi 修复失败的测试
 
-重启 Pi，输入 `/persistent status` 查看当前设置。如果显示 `Persistent OFF`，可以逐行输入下面的示例。
+在 Pi 中选好模型，逐条输入命令。
 
 ```text
-/persistent
+/persistent on
 /persistent deadline 30m
-跑一遍测试，修复失败的用例并重新验证。告诉我还有哪些测试没通过。
+/persistent status
 ```
 
-开启后，底栏会显示 `∞ Persistent ON`。再次输入 `/persistent` 即可关闭。命令提示和状态消息跟随终端语言，中文环境显示中文，其他环境默认显示英文。
+开启后，底栏会显示 `∞ Persistent ON`。使用本地计时时，状态里会显示 `本会话固定 30m`，本会话的每轮任务都从头计时。OpenAI 托管时钟沿用服务端的截止时间。
 
-插件为模型提供时钟和持续工作指令，适用于支持系统指令和工具调用的 Pi 聊天模型。长任务可能增加费用。可选的 Sleep 等待工具默认关闭。
+![Pi 中的 30 分钟会话时限、持续模式命令和底栏标记](./docs/preview.zh-CN.png)
+
+接着告诉 Pi 任务目标和验证方式。
+
+> 跑一遍测试。如果有失败的用例，找出原因，修复后重新跑受影响的测试。告诉我哪些通过了，哪些还没通过。
+
+任务执行期间请保持 Pi 运行。长任务可能增加模型费用。用 `/persistent off` 关闭本会话的持续模式，用 `/persistent deadline reset` 清除刚才设置的时限。
+
+## 常用命令
+
+扩展适用于支持系统指令和工具调用的 Pi 聊天模型。命令提示和状态消息跟随终端语言，中文环境显示中文，其他环境默认显示英文。可选的 Sleep 等待工具默认关闭。
 
 新会话跟随**全局默认值**，初始为关闭。单独设置过的会话优先使用自己的选择，直到你恢复跟随。
 
@@ -107,25 +108,37 @@ Sleep 只读取配置文件。插件会忽略旧版保存在会话里的 Sleep �
 </details>
 
 <details>
-<summary>试用、npm 安装和卸载</summary>
+<summary>从源码安装、预览改动或卸载</summary>
 
-用 `pi list` 检查安装情况。在插件仓库运行 `npm run preview`，即可启动只加载本插件的临时会话。预览会话跟随全局默认值，输入 `/persistent` 即可切换当前会话的开关。开关和状态查询在本地执行。即使使用 `--offline`，普通提示词仍会发送到你配置的模型服务。
+用 `pi list` 查看由 Pi 管理的包。安装方式任选一种，以免重复注册命令。如果之前使用单文件版 `~/.pi/agent/extensions/codex-persistent.ts`，请在安装前把它移到 `extensions/` 目录之外。
 
-如果项目和插件仓库是同级目录，在项目中执行以下命令即可用 npm 安装。
+要通过 SSH 从 GitHub 安装，在终端执行这条命令。
+
+```sh
+pi install git:git@github.com:adlternative/pi-codex-persistent
+```
+
+如果已有本地源码，在插件仓库根目录执行这条命令。
+
+```sh
+pi install "$PWD"
+```
+
+如果项目和插件仓库是同级目录，在项目中执行这两条命令。
 
 ```sh
 npm install ../pi-codex-persistent
 pi -e ./node_modules/pi-codex-persistent
 ```
 
-如果 npm 仓库已提供该包，可以执行 `npm install pi-codex-persistent` 将其安装为项目依赖，再用 `pi -e ./node_modules/pi-codex-persistent` 加载。
+在插件仓库运行 `npm run preview`，即可启动只加载本插件的临时会话。预览会话跟随全局默认值，输入 `/persistent` 即可切换。开关和状态查询在本地执行。即使使用 `--offline`，普通提示词仍会发送到你配置的模型服务。
 
 | 安装方式 | 卸载命令 | 执行位置 |
 |---|---|---|
+| Pi 管理的 npm 包 | `pi remove npm:pi-codex-persistent` | 终端 |
+| 项目依赖 | `npm uninstall pi-codex-persistent` | 项目根目录 |
 | Git 仓库 | `pi remove git:git@github.com:adlternative/pi-codex-persistent` | 终端 |
 | 本地目录 | `pi remove "$PWD"` | 插件仓库根目录 |
-| 项目依赖 | `npm uninstall pi-codex-persistent` | 项目根目录 |
-| Pi 管理的 npm 包 | `pi remove npm:pi-codex-persistent` | 终端 |
 
 </details>
 
