@@ -1,7 +1,14 @@
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import {
+  FooterComponent,
+  getAgentDir,
+  type ExtensionAPI,
+  type ExtensionContext,
+  type Theme,
+} from "@earendil-works/pi-coding-agent";
+import { Container, stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { HostedClock, type Payload } from "../lib/openai.ts";
 import { registerSleep, SLEEP, sleepInstructions } from "../lib/sleep.ts";
@@ -122,6 +129,7 @@ function resolveRoute(model: Model, configured?: Route): Route {
 
 const CLOCK = "persistent_clock";
 const STATE = "codex-persistent";
+const ACTIVE_STATUS = "∞ Persistent ON";
 const TIMING = "codex-persistent-timing";
 const BUDGET_MS = 24 * 60 * 60 * 1000;
 const REFRESH_MS = 12 * 60 * 60 * 1000;
@@ -146,7 +154,50 @@ function withoutFixedEffort(item: unknown): unknown[] {
   return Object.keys(rest).some((key) => key !== "type" && key !== "id") ? [rest] : [];
 }
 
+// Pi clears the previous footer before calling a setFooter factory. Inspect the
+// mounted TUI first so we can reuse Pi's footer and leave custom footers alone.
+function builtInFooter(ui: ExtensionContext["ui"]) {
+  if (!ui.setWidget || !ui.setFooter || !FooterComponent) return;
+  let footer: FooterComponent | undefined;
+  ui.setWidget(STATE, (tui) => {
+    for (const container of tui.children) {
+      if (!(container instanceof Container) || container.children.length !== 1) continue;
+      const [child] = container.children;
+      if (child instanceof FooterComponent && child.constructor === FooterComponent) {
+        footer = child;
+        break;
+      }
+    }
+    return new Container();
+  });
+  ui.setWidget(STATE, undefined);
+  return footer;
+}
+
+// Preserve Pi's usage counters and routed model. On narrow terminals, drop the
+// provider and shorten the model name before truncating the active mode.
+function persistentStats(line: string, width: number, model: Model, theme: Theme, showProvider: boolean) {
+  const label = theme.fg("success", "persistent");
+  const labelWidth = visibleWidth(label);
+  if (width <= labelWidth + 2) return truncateToWidth(label, width, "");
+
+  // Pi separates the stats and model columns with at least two spaces.
+  const [stats] = line.split(/ {2,}/, 1);
+  const room = Math.max(labelWidth, width - visibleWidth(stats) - 2);
+  const route = stripTerminalSequences(line).match(/ → .*/)?.[0] ?? "";
+  const provider = showProvider ? `(${model.provider}) ` : "";
+  const modelWidth = room - labelWidth - 3; // " • "
+  const name =
+    visibleWidth(provider + model.id + route) <= modelWidth
+      ? provider + model.id
+      : truncateToWidth(model.id, Math.max(0, modelWidth), "…");
+  const right = (name ? theme.fg("dim", name + " • ") : "") + label;
+  const suffix = truncateToWidth(right + theme.fg("dim", route), room, "");
+  return truncateToWidth(stats, width - visibleWidth(suffix) - 2, "…", true) + "  " + suffix;
+}
+
 export default function (pi: ExtensionAPI) {
+  let ownsFooter = false;
   let sessionSetting: boolean | null = null; // null follows the global default.
   let globalEnabled = false;
   let enabled = false;
@@ -224,7 +275,10 @@ export default function (pi: ExtensionAPI) {
     clearDeadline();
     budget = undefined;
   });
-  pi.on("session_shutdown", clearDeadline);
+  pi.on("session_shutdown", (_event, ctx) => {
+    clearDeadline();
+    if (ownsFooter) syncFooter(ctx, false);
+  });
 
   function startTurn(ctx: ExtensionContext) {
     // Adopt changes from another Pi process between tasks, never halfway through a tool loop.
@@ -276,10 +330,41 @@ export default function (pi: ExtensionAPI) {
       if (useSleep) next.push(SLEEP);
       pi.setActiveTools(next);
     }
-    if (!enabled) return ctx.ui.setStatus(STATE, undefined);
-    const label = active ? "∞ Persistent ON" : uiText("∞ Persistent paused", "∞ Persistent 暂停");
+    if (ctx.mode === "tui") syncFooter(ctx, active);
+    if (!enabled || ownsFooter) return ctx.ui.setStatus(STATE, undefined);
+    const label = active ? ACTIVE_STATUS : uiText("∞ Persistent paused", "∞ Persistent 暂停");
     const title = ctx.mode === "tui" ? ctx.ui.theme.fg(active ? "success" : "warning", label) : label;
     ctx.ui.setStatus(STATE, title);
+  }
+
+  function syncFooter(ctx: ExtensionContext, active: boolean) {
+    if (active === ownsFooter) return;
+    const { ui } = ctx;
+    if (!active) {
+      ownsFooter = false;
+      return ui.setFooter(undefined);
+    }
+    const footer = builtInFooter(ui);
+    if (!footer) return;
+    ui.setFooter((_tui, theme, data) => {
+      ownsFooter = true;
+      return {
+        invalidate: () => footer.invalidate(),
+        dispose() {
+          // A different extension can take over while Persistent is active.
+          if (ownsFooter) ui.setStatus(STATE, theme.fg("success", ACTIVE_STATUS));
+          ownsFooter = false;
+        },
+        render(width) {
+          const lines = [...footer.render(width)];
+          const model = ctx.model;
+          if (model && lines[1]) {
+            lines[1] = persistentStats(lines[1], width, model, theme, data.getAvailableProviderCount() > 1);
+          }
+          return lines;
+        },
+      };
+    });
   }
 
   function describe(ctx: ExtensionContext) {

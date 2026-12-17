@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, after, beforeEach } from "node:test";
@@ -26,8 +27,18 @@ after(() => rmSync(cwd, { recursive: true, force: true }));
 const sdkDir =
   process.env.PI_SDK_DIR ??
   join(execFileSync("npm", ["root", "-g"], { encoding: "utf8" }).trim(), "@earendil-works/pi-coding-agent");
-const { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } =
-  await import(pathToFileURL(join(sdkDir, "dist/index.js")));
+const {
+  createAgentSession,
+  DefaultResourceLoader,
+  FooterComponent,
+  initTheme,
+  ModelRuntime,
+  SessionManager,
+  SettingsManager,
+} = await import(pathToFileURL(join(sdkDir, "dist/index.js")));
+const sdkRequire = createRequire(join(sdkDir, "package.json"));
+const { Container, stripTerminalSequences, visibleWidth } =
+  await import(pathToFileURL(sdkRequire.resolve("@earendil-works/pi-tui")));
 const extension = fileURLToPath(new URL("../", import.meta.url));
 // Pi's Codex adapter reads the account claim even for a loopback endpoint.
 const claims = JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "local" } });
@@ -160,8 +171,8 @@ test("npm ships only the plugin and docs, and Pi loads the installed package off
     "LICENSE",
     "README.md",
     "README.zh-CN.md",
-    "docs/preview.png",
-    "docs/preview.zh-CN.png",
+    "docs/footer.png",
+    "docs/footer.zh-CN.png",
     "extensions/codex-persistent.ts",
     "lib/openai.ts",
     "lib/persistent.md",
@@ -187,12 +198,12 @@ test("npm ships only the plugin and docs, and Pi loads the installed package off
     assert.ok(guide.includes("(./LICENSE)"));
     assert.ok(guide.includes("(./third-party/codex/NOTICE)"));
   }
-  assert.ok(en.includes("(./docs/preview.png)"));
-  assert.ok(zh.includes("(./docs/preview.zh-CN.png)"));
+  assert.ok(en.includes("(./docs/footer.png)"));
+  assert.ok(zh.includes("(./docs/footer.zh-CN.png)"));
   assert.doesNotMatch(en.replace("[简体中文](./README.zh-CN.md)", ""), /\p{Script=Han}/u);
   assert.notDeepEqual(
-    readFileSync(join(source, "docs/preview.png")),
-    readFileSync(join(source, "docs/preview.zh-CN.png")),
+    readFileSync(join(source, "docs/footer.png")),
+    readFileSync(join(source, "docs/footer.zh-CN.png")),
   );
   const installed = await open(t, create(), { source });
   assert.equal(installed.enabled(), false);
@@ -203,6 +214,109 @@ test("npm ships only the plugin and docs, and Pi loads the installed package off
   configure({ sleep: true });
   await installed.session.reload();
   assert.ok(installed.session.getActiveToolNames().includes(sleep));
+  const footer = await mountFooter(installed.session);
+  assert.ok(footer.render()[1].endsWith(`${id} • persistent`));
+});
+
+// Mount Pi's actual footer, including another extension's status, like the TUI does.
+async function mountFooter(session) {
+  initTheme("dark");
+  const statuses = new Map([["other", "other • high"]]);
+  const data = {
+    getGitBranch: () => "feature/high",
+    getAvailableProviderCount: () => 2,
+    getExtensionStatuses: () => statuses,
+  };
+  const tui = new Container();
+  const slot = new Container();
+  const original = new FooterComponent(session, data);
+  slot.addChild(original);
+  tui.addChild(slot);
+  const ui = {
+    theme: { fg: (_color, text) => text },
+    notify() {},
+    setStatus(key, text) {
+      if (text === undefined) statuses.delete(key);
+      else statuses.set(key, text);
+    },
+    setWidget(_key, factory) {
+      factory?.(tui, ui.theme);
+    },
+    setFooter(factory) {
+      slot.children[0]?.dispose?.();
+      slot.clear();
+      slot.addChild(factory?.(tui, ui.theme, data) ?? original);
+    },
+  };
+  await session.bindExtensions({ mode: "tui", uiContext: ui });
+  return { ui, original, slot, statuses, render: (width = 100) => slot.render(width).map(stripTerminalSequences) };
+}
+
+test("Persistent replaces only the TUI level, survives reload, and restores the current native level", async (t) => {
+  const a = await open(t);
+  const f = await mountFooter(a.session);
+  const before = f.render();
+  assert.ok(before[1].endsWith(`(my-proxy) ${id} • high`));
+  await a.toggle();
+  const on = f.render();
+  assert.equal(on[0], before[0]);
+  assert.deepEqual(on[1].split(/ {2,}/), [before[1].split(/ {2,}/)[0], `(my-proxy) ${id} • persistent`]);
+  assert.equal(visibleWidth(on[1]), visibleWidth(before[1]));
+  assert.deepEqual(on.slice(2), ["other • high"]);
+  assert.equal(a.session.thinkingLevel, "high");
+  const payload = { model: id, input: [], reasoning: { effort: "high" } };
+  assert.strictEqual(await a.hook(payload), payload);
+  await a.session.reload();
+  assert.deepEqual(f.render(), on);
+  await a.session.setModel(a.runtime.getModel(a.model.provider, "codex/gpt-6.1-sol"));
+  a.session.setThinkingLevel("max");
+  assert.ok(f.render()[1].endsWith("codex/gpt-6.1-sol • persistent"));
+  for (let width = 1; width <= 100; width++) {
+    const row = f.render(width)[1];
+    assert.ok(visibleWidth(row) <= width, `overflow at ${width}`);
+    if (width >= 10) assert.ok(row.endsWith("persistent"), `missing level at ${width}`);
+  }
+  await a.toggle();
+  assert.strictEqual(f.slot.children[0], f.original);
+  assert.ok(f.render()[1].endsWith("codex/gpt-6.1-sol • max"));
+  assert.equal(a.session.thinkingLevel, "max");
+});
+
+test("the TUI pauses without a model and follows the global setting after a reset", async (t) => {
+  const a = await open(t, create(), { modelId: "本地/模型" });
+  const f = await mountFooter(a.session);
+  await a.session.prompt("/persistent global on");
+  assert.ok(f.render()[1].endsWith("本地/模型 • persistent"));
+  assert.ok(visibleWidth(f.render(37)[1]) <= 37);
+  a.session.agent.state.model = undefined;
+  await a.session.extensionRunner.emit({ type: "model_select", previousModel: a.model });
+  assert.strictEqual(f.slot.children[0], f.original);
+  assert.equal(f.statuses.get("codex-persistent"), "∞ Persistent 暂停");
+  await a.session.setModel(a.model);
+  assert.ok(f.render()[1].endsWith("本地/模型 • persistent"));
+  await a.session.prompt("/persistent off");
+  assert.strictEqual(f.slot.children[0], f.original);
+  await a.session.prompt("/persistent reset");
+  assert.ok(f.render()[1].endsWith("本地/模型 • persistent"));
+  await a.session.prompt("/persistent global off");
+  assert.strictEqual(f.slot.children[0], f.original);
+});
+
+test("Persistent leaves a custom footer in place regardless of load order", async (t) => {
+  const a = await open(t);
+  const f = await mountFooter(a.session);
+  class CustomFooter extends FooterComponent {
+    render() { return ["custom"]; }
+  }
+  const custom = new CustomFooter(a.session, {});
+  await a.toggle();
+  f.ui.setFooter(() => custom);
+  assert.equal(f.statuses.get("codex-persistent"), "∞ Persistent ON");
+  for (const enabled of [false, true, false]) {
+    await a.toggle();
+    assert.strictEqual(f.slot.children[0], custom);
+    assert.equal(f.statuses.has("codex-persistent"), enabled);
+  }
 });
 
 test("command help, deadlines and notices follow the terminal message locale", async (t) => {

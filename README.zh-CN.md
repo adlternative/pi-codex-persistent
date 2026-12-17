@@ -34,9 +34,11 @@ pi install npm:pi-codex-persistent
 /persistent status
 ```
 
-开启后，底栏会显示 `∞ Persistent ON`。使用本地计时时，状态里会显示 `本会话固定 30m`，本会话的每轮任务都从头计时。OpenAI 托管时钟沿用服务端的截止时间。
+开启后，Pi 默认底栏里模型名旁边的 `high` 等思考等级会显示为 `persistent`。关闭后，底栏恢复显示 Pi 当前选中的等级。如果其他扩展接管了底栏，本插件会保留该底栏，并通过状态栏提供 `∞ Persistent ON`。
 
-![Pi 中的 30 分钟会话时限、持续模式命令和底栏标记](./docs/preview.zh-CN.png)
+![Pi 底栏在模型名旁显示 persistent，本会话每次任务限时 30 分钟](./docs/footer.zh-CN.png)
+
+`persistent` 是模式标记，Pi 原来的思考等级设置会保留。使用本地计时时，`/persistent status` 会显示 `本会话固定 30m`，每次新任务从头计时。OpenAI 托管时钟沿用服务端的截止时间。
 
 接着告诉 Pi 任务目标和验证方式。
 

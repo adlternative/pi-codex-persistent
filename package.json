@@ -31,8 +31,8 @@
     "third-party/codex/NOTICE",
     "README.md",
     "README.zh-CN.md",
-    "docs/preview.png",
-    "docs/preview.zh-CN.png"
+    "docs/footer.png",
+    "docs/footer.zh-CN.png"
   ],
   "engines": {
     "node": ">=22.19.0"
@@ -43,10 +43,12 @@
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
     "typebox": "*"
   },
   "peerDependenciesMeta": {
     "@earendil-works/pi-coding-agent": { "optional": true },
+    "@earendil-works/pi-tui": { "optional": true },
     "typebox": { "optional": true }
   },
   "pi": {

@@ -34,9 +34,11 @@ With a model selected in Pi, enter these commands one at a time.
 /persistent status
 ```
 
-Look for `∞ Persistent ON` in the footer. With the local clock, the status shows `Session limit 30m`. Each task in this session gets its own 30 minutes. OpenAI’s hosted clock uses its own deadline.
+Pi’s default footer shows `persistent` next to the model name in place of the thinking level (such as `high`). Turn the mode off to see the currently selected level again. If another extension controls the footer, it keeps control and receives `∞ Persistent ON` through Pi’s status API.
 
-![Pi showing a 30-minute session limit, the Persistent command and its status in the footer](./docs/preview.png)
+![Pi showing persistent beside the model name and a 30-minute session limit](./docs/footer.png)
+
+The `persistent` label leaves Pi’s thinking level setting intact. With the local clock, `/persistent status` shows `Session limit 30m`. Each task in this session gets its own 30 minutes. OpenAI’s hosted clock uses its own deadline.
 
 Now give Pi a goal and a way to check it.
 
