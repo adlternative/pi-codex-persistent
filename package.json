@@ -1,6 +1,6 @@
 {
   "name": "pi-codex-persistent",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": "ZheNing Hu",
   "type": "module",
   "description": "Codex-style persistent mode for Pi. Set a global default, override it per session, and give long-running tasks a time limit.",
