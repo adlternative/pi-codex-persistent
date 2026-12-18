@@ -1064,6 +1064,65 @@ const transports = [
   ],
 ];
 
+test("local clock keeps chat prefixes across tool results and new user tasks", async (t) => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const { requests, port } = await fixtureServer(t, (n) => {
+    now += 2000;
+    if (n > 2) return transports[0][2];
+    const tool = { index: 0, id: `call_${n}`, type: "function", function: { name: clock, arguments: "{}" } };
+    const delta = { role: "assistant", tool_calls: [tool] };
+    return [{ id: `test_${n}`, choices: [{ index: 0, delta, finish_reason: "tool_calls" }] }];
+  });
+  const a = await openEnabled(t, { api: "openai-completions", port });
+  await a.session.prompt("check the time twice");
+  await a.session.prompt("next task");
+  assert.equal(requests.length, 4);
+  const chats = requests.map((r) => r.messages);
+  const deadlines = [];
+  const times = new Set();
+  for (const [i, chat] of chats.entries()) {
+    if (i) {
+      const previous = chats[i - 1];
+      assert.deepEqual(chat.slice(0, previous.length), previous, `prefix changed at request ${i + 1}`);
+    }
+    assert.ok(!/current_time_reminder|The task deadline is/.test(JSON.stringify(chat[0])));
+    assert.equal(chat.at(-1).role, ["user", "tool", "tool", "user"][i]);
+    const tail = JSON.stringify(chat.at(-1));
+    times.add(tail.match(/<current_time_reminder>It is (.*?) UTC/)[1]);
+    deadlines.push(tail.match(/The task deadline is (\S+Z)/)[1]);
+  }
+  assert.equal(times.size, 4);
+  assert.deepEqual(deadlines.slice(0, 3), Array(3).fill(deadlines[0]));
+  assert.notEqual(deadlines[3], deadlines[0]);
+  assert.ok(!JSON.stringify(a.sm.getEntries()).includes("<current_time_reminder>"));
+});
+
+test("local reminders distinguish simultaneous tool results and leave history unchanged", async (t) => {
+  const a = await openEnabled(t, { api: "openai-completions" });
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const context = (messages) => a.session.extensionRunner.emitContext(messages);
+  const user = { role: "user", timestamp: now, content: "hello" };
+  const first = await context([user]);
+  assert.match(first[1].content, /^hello\n\n<current_time_reminder>/);
+  now += 2000;
+  const tool = (toolCallId) => ({
+    role: "toolResult", timestamp: now, toolCallId, content: [{ type: "text", text: "ok" }],
+  });
+  const history = [user, tool("a"), tool("b")];
+  const original = structuredClone(history);
+  const next = await context(history);
+  assert.deepEqual(next.slice(0, 2), first);
+  assert.deepEqual(next[2], history[1]);
+  assert.match(next[3].content[1].text, /current_time_reminder/);
+  now += 2000;
+  assert.deepEqual(await context(history), next);
+  assert.deepEqual(history, original);
+  await a.toggle();
+  assert.deepEqual(await context(history), original);
+});
+
 for (const [api, modelId, stream] of transports) {
   test(`${api} gets local instructions and tools only while enabled`, async (t) => {
     const { requests, port } = await fixtureServer(t, () => stream);
