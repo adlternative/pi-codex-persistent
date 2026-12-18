@@ -58,6 +58,7 @@ async function open(
     port = 1,
     provider = "my-proxy",
     api = "openai-responses",
+    compat,
     modelId = id,
     baseUrl = `http://127.0.0.1:${port}/v1`,
     reason = "startup",
@@ -96,6 +97,7 @@ async function open(
       id,
       name: id,
       reasoning: true,
+      compat,
       input: ["text"],
       contextWindow: 420000,
       thinkingLevelMap: {
@@ -613,12 +615,14 @@ test("old on entry, direct Codex wire effort, replay updates and unmatched paylo
   };
   const sent = await a.hook(payload);
   assert.deepEqual(sent.reasoning, { effort: "disabled", summary: "auto" });
-  assert.deepEqual(sent.input.at(-2), {
+  assert.deepEqual(sent.input.at(-3), {
     type: "configuration_update",
     reasoning: { summary: "auto" },
     other: "preserved",
   });
-  assert.equal(sent.input.length, 5);
+  assert.equal(sent.input.length, 6);
+  assert.equal(sent.input.at(-2).role, "developer");
+  assert.match(sent.input.at(-2).content, /The task deadline is/);
   assert.match(sent.input.at(-1).content, /<current_time_reminder>It is .* UTC\./);
   assert.equal(payload.input[2].reasoning.effort, "max");
   assert.match(sent.input[1].content, /Persistent mode/);
@@ -640,11 +644,15 @@ test("only a new user task resets the clock, and a delayed wake refreshes from n
   t.mock.method(Date, "now", () => now);
   const emit = (event) => a.session.extensionRunner.emit(event);
   const user = () => emit({ type: "message_start", message: { role: "user", content: "test" } });
+  const input = [];
   const check = async (hours) => {
-    const sent = await a.hook({ model: id, input: [{ role: "user", content: "task" }] });
-    assert.ok(sent.input[0].content.includes(new Date(now + hours * hour).toISOString()));
-    assert.ok(sent.input.at(-1).content.includes(new Date(now).toISOString().slice(0, 19).replace("T", " ")));
-    assert.equal(sent.input.at(-1).role, "developer");
+    input.push({ role: "user", content: "task" });
+    const sent = await a.hook({ model: id, input });
+    const cutoff = sent.input.findLast((m) => m.content?.includes("The task deadline is"));
+    assert.ok(cutoff.content.includes(new Date(now + hours * hour).toISOString()));
+    const time = sent.input.findLast((m) => m.content?.startsWith("<current_time_reminder>"));
+    assert.ok(time.content.includes(new Date(now).toISOString().slice(0, 19).replace("T", " ")));
+    assert.equal(time.role, "developer");
   };
   await user();
   await check(24);
@@ -684,7 +692,7 @@ test("a fixed deadline stays in sync across the prompt, clock and status and nev
     const request = await a.hook({ model: id, input: [] });
     assert.equal(request.reasoning.effort, "persistent");
     const instructions = request.input[0].content;
-    assert.ok(instructions.includes(`The task deadline is ${cutoff}`));
+    assert.ok(request.input[1].content.includes(`The task deadline is ${cutoff}`));
     assert.match(instructions, /fixed/);
     assert.doesNotMatch(instructions, /24-hour|12 hours|\{\{/);
     const result = await runner
@@ -722,7 +730,7 @@ test("configured deadlines are reloadable and independent of gateway settings", 
     const body = await a.hook({ model: id, input: [] });
     assert.equal(body.reasoning.effort, "persistent");
     const text = body.input[0].content;
-    assert.ok(text.includes(new Date(now + duration).toISOString()));
+    assert.ok(body.input[1].content.includes(new Date(now + duration).toISOString()));
     assert.doesNotMatch(text, /\{\{|private-value/);
     return text;
   };
@@ -1066,39 +1074,47 @@ const transports = [
   ],
 ];
 
-test("local clock keeps chat prefixes across tool results and new user tasks", async (t) => {
-  let now = Date.now();
-  t.mock.method(Date, "now", () => now);
-  const { requests, port } = await fixtureServer(t, (n) => {
-    now += 2000;
-    if (n > 2) return transports[0][2];
-    const tool = { index: 0, id: `call_${n}`, type: "function", function: { name: clock, arguments: "{}" } };
-    const delta = { role: "assistant", tool_calls: [tool] };
-    return [{ id: `test_${n}`, choices: [{ index: 0, delta, finish_reason: "tool_calls" }] }];
-  });
-  const a = await openEnabled(t, { api: "openai-completions", port });
-  await a.session.prompt("check the time twice");
-  await a.session.prompt("next task");
-  assert.equal(requests.length, 4);
-  const chats = requests.map((r) => r.messages);
-  const deadlines = [];
-  const times = new Set();
-  for (const [i, chat] of chats.entries()) {
-    if (i) {
-      const previous = chats[i - 1];
-      assert.deepEqual(chat.slice(0, previous.length), previous, `prefix changed at request ${i + 1}`);
+for (const [role, compat] of [
+  ["user", undefined],
+  ["system", { supportsMidConvoSystemMessages: true, supportsDeveloperRole: false }],
+  ["developer", { supportsMidConvoSystemMessages: true, supportsDeveloperRole: true }],
+]) {
+  test(`local ${role} reminders preserve prefixes across tool calls and user tasks`, async (t) => {
+    let now = Date.now();
+    t.mock.method(Date, "now", () => now);
+    const { requests, port } = await fixtureServer(t, (n) => {
+      now += 2000;
+      if (n > 2) return transports[0][2];
+      const tool = { index: 0, id: `call_${n}`, type: "function", function: { name: clock, arguments: "{}" } };
+      const delta = { role: "assistant", tool_calls: [tool] };
+      return [{ id: `test_${n}`, choices: [{ index: 0, delta, finish_reason: "tool_calls" }] }];
+    });
+    const a = await openEnabled(t, { api: "openai-completions", port, compat });
+    await a.session.prompt("check the time twice");
+    await a.session.prompt("next task");
+    assert.equal(requests.length, 4);
+    const chats = requests.map((r) => r.messages);
+    const times = new Set();
+    for (const [i, chat] of chats.entries()) {
+      if (i) {
+        const previous = chats[i - 1];
+        assert.deepEqual(chat.slice(0, previous.length), previous, `prefix changed at request ${i + 1}`);
+      }
+      assert.ok(!/current_time_reminder|The task deadline is/.test(JSON.stringify(chat[0])));
+      const tail = chat.at(-1);
+      assert.equal(tail.role, role);
+      times.add(tail.content.match(/<current_time_reminder>It is (.*?) UTC\.<\/current_time_reminder>/)[1]);
+      assert.equal(JSON.stringify(chat).match(/The task deadline is/g)?.length, i === 3 ? 2 : 1);
     }
-    assert.ok(!/current_time_reminder|The task deadline is/.test(JSON.stringify(chat[0])));
-    assert.equal(chat.at(-1).role, ["user", "tool", "tool", "user"][i]);
-    const tail = JSON.stringify(chat.at(-1));
-    times.add(tail.match(/<current_time_reminder>It is (.*?) UTC/)[1]);
-    deadlines.push(tail.match(/The task deadline is (\S+Z)/)[1]);
-  }
-  assert.equal(times.size, 4);
-  assert.deepEqual(deadlines.slice(0, 3), Array(3).fill(deadlines[0]));
-  assert.notEqual(deadlines[3], deadlines[0]);
-  assert.ok(!JSON.stringify(a.sm.getEntries()).includes("<current_time_reminder>"));
-});
+    assert.equal(times.size, 4);
+    const deadlines = [...JSON.stringify(chats[3]).matchAll(/The task deadline is (\S+Z)\./g)];
+    assert.notEqual(deadlines[0][1], deadlines[1][1]);
+    const results = chats[3].filter((m) => m.role === "tool");
+    assert.equal(results.length, 2);
+    for (const result of results) assert.equal(JSON.parse(result.content).deadline, deadlines[0][1]);
+    assert.ok(!JSON.stringify(a.sm.getEntries()).includes("<current_time_reminder>"));
+  });
+}
 
 test("local reminders distinguish simultaneous tool results and leave history unchanged", async (t) => {
   const a = await openEnabled(t, { api: "openai-completions" });
@@ -1107,7 +1123,9 @@ test("local reminders distinguish simultaneous tool results and leave history un
   const context = (messages) => a.session.extensionRunner.emitContext(messages);
   const user = { role: "user", timestamp: now, content: "hello" };
   const first = await context([user]);
-  assert.match(first[1].content, /^hello\n\n<current_time_reminder>/);
+  assert.deepEqual(first[1], user);
+  assert.match(first.at(-1).content, /The task deadline is/);
+  assert.match(first.at(-1).content, /<current_time_reminder>/);
   now += 2000;
   const tool = (toolCallId) => ({
     role: "toolResult", timestamp: now, toolCallId, content: [{ type: "text", text: "ok" }],
@@ -1115,11 +1133,23 @@ test("local reminders distinguish simultaneous tool results and leave history un
   const history = [user, tool("a"), tool("b")];
   const original = structuredClone(history);
   const next = await context(history);
-  assert.deepEqual(next.slice(0, 2), first);
-  assert.deepEqual(next[2], history[1]);
-  assert.match(next[3].content[1].text, /current_time_reminder/);
+  assert.deepEqual(next.slice(0, first.length), first);
+  assert.deepEqual(next.slice(first.length, -1), history.slice(1));
+  assert.match(next.at(-1).content, /current_time_reminder/);
+  assert.doesNotMatch(next.at(-1).content, /deadline/);
+  now += 500;
+  const fast = tool("c");
+  assert.deepEqual(await context([...history, fast]), [...next, fast]);
   now += 2000;
   assert.deepEqual(await context(history), next);
+  now += 13 * hour;
+  const renewed = await context(history);
+  assert.deepEqual(renewed.slice(0, next.length), next);
+  assert.match(renewed.at(-1).content, /replaces the previous task deadline/);
+  await a.session.extensionRunner.emit({ type: "session_compact", reason: "threshold" });
+  const compacted = await context(history);
+  assert.equal(compacted.length, history.length + 2);
+  assert.ok(compacted.at(-1).content.includes(new Date(now + 24 * hour).toISOString()));
   assert.deepEqual(history, original);
   await a.toggle();
   assert.deepEqual(await context(history), original);
@@ -1147,6 +1177,11 @@ for (const [api, modelId, stream] of transports) {
         term,
       );
     }
+    const chat = requests[1].messages ?? requests[1].contents;
+    assert.ok(JSON.stringify(chat.at(-1)).includes("<current_time_reminder>"));
+    assert.ok(!JSON.stringify(chat.at(-1)).includes("continue"));
+    assert.ok(JSON.stringify(chat.at(-2)).includes("continue"));
+    assert.ok(!JSON.stringify(chat.at(-2)).includes("<current_time_reminder>"));
     assert.ok(JSON.stringify(requests[1].tools).includes(clock));
     assert.doesNotMatch(raw[1], /persistent_sleep|use sleep between checks|avoid sleeping/i);
     assert.ok(JSON.stringify(requests[2].tools).includes(sleep));
@@ -1233,11 +1268,34 @@ async function checkResponses(t, options, effort) {
     (i) => i.type === "function_call_output" && i.call_id === "call_time",
   );
   const time = JSON.parse(result.output);
-  assert.ok(blocks[1][0].content.includes(time.deadline));
+  assert.ok(!blocks[1][0].content.includes(time.deadline));
+  assert.ok(requests[1].input.at(-2).content.includes(time.deadline));
   assert.equal(time.remainingSeconds, Math.ceil((Date.parse(time.deadline) - Date.parse(time.now)) / 1000));
   assert.ok(time.remainingSeconds > 86300 && time.remainingSeconds <= 86400);
   assert.equal(a.session.getLastAssistantText(), "ok");
 }
+
+test("Codex appends renewed and new task deadlines without rewriting earlier input", async (t) => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const { requests, port } = await responsesServer(t, (n) => {
+    now += n === 1 ? 13 * hour : 2000;
+    return [n === 1 ? call(clock) : message(n)];
+  });
+  const a = await openEnabled(t, { port, api: "openai-codex-responses", modelId: "gpt-6.3-astra" });
+  await a.session.prompt("check after a long wait");
+  await a.session.prompt("new task");
+  assert.equal(requests.length, 3);
+  for (const [i, { input }] of requests.entries()) {
+    const prev = requests[i - 1]?.input ?? [];
+    assert.deepEqual(input.slice(0, prev.length), prev);
+    const update = input.at(-2);
+    assert.equal(update.role, "developer");
+    assert.match(update.content, /^The task deadline is/);
+    assert.equal(update.content.includes("replaces the previous"), i === 1);
+    assert.match(input.at(-1).content, /^<current_time_reminder>/);
+  }
+});
 
 test("explicit gateway mode sends persistent, runs the clock and restores high", (t) =>
   checkResponses(t, { provider: "edge", modelId: "upstream-alias" }, "persistent"));

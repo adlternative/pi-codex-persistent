@@ -206,21 +206,21 @@ export default function (pi: ExtensionAPI) {
   let config: Config = { routes: new Map() };
   let budget: { started: number; refreshed: number } | undefined;
   let deadlineTimer: NodeJS.Timeout | undefined;
-  const reminders = new Map<number, string>();
-  // Keep chat reminders across user tasks, but only for the current history.
-  const chatReminders = new Map<number, { key: string; text: string }>();
+  // Chat messages have stable timestamps and tool IDs; Responses uses input positions.
+  const reminders = new Map<string | number, string[]>();
+  let announcedDeadline: number | undefined;
   let reminderAt: number | undefined;
   let awaitingUser = true;
   let hosted = new HostedClock();
   let expectingHostedResponse = false;
 
   function resetTurnReminders() {
-    reminders.clear();
+    announcedDeadline = undefined;
     reminderAt = undefined;
   }
 
   function clearReminders() {
-    chatReminders.clear();
+    reminders.clear();
     resetTurnReminders();
   }
 
@@ -633,54 +633,60 @@ export default function (pi: ExtensionAPI) {
   });
 
   function localInstructions() {
-    const now = Date.now();
-    // A session limit always counts from task start, even after a rolling refresh.
-    budget ??= newBudget(now);
-    const fixed = timeLimit();
-    if (!fixed && now - budget.refreshed >= REFRESH_MS) budget.refreshed = now;
-    const instructions = budgetInstructions(fixed);
-    const deadline = new Date(localDeadline()).toISOString();
     const waiting = config.sleep && pi.getActiveTools().includes(SLEEP) ? `\n\n${sleepInstructions}` : "";
-    const section = `## Persistent mode\n\n${instructions}${waiting}`;
-    const deadlineText = `The task deadline is ${deadline}. User time limits take precedence.`;
-    const due = reminderAt === undefined || now - reminderAt >= 1000;
-    if (due) reminderAt = now;
-    const utc = new Date(reminderAt ?? now).toISOString().slice(0, 19).replace("T", " ");
-    return { section, deadlineText, due, utc };
+    return `## Persistent mode\n\n${budgetInstructions(timeLimit())}${waiting}`;
   }
 
-  // Pi serializes the same request-local section for every chat transport. Leave
-  // native thinking levels, history, tools and provider-specific fields intact.
+  // Cache notices at the input they follow. A renewal appends to, never rewrites, that prefix.
+  function recordTime(anchor: string | number, role: "system" | "developer" | "user") {
+    const now = Date.now();
+    budget ??= newBudget(now);
+    if (!timeLimit() && now - budget.refreshed >= REFRESH_MS) budget.refreshed = now;
+    const deadline = localDeadline();
+    const previous = announcedDeadline === undefined ? undefined : reminders.get(anchor);
+    if (previous && announcedDeadline === deadline) return;
+
+    const notices: string[] = [];
+    if (announcedDeadline !== deadline) {
+      const update = announcedDeadline === undefined ? "" : " This replaces the previous task deadline.";
+      const cutoff = new Date(deadline).toISOString();
+      notices.push(`The task deadline is ${cutoff}.${update} User time limits take precedence.`);
+      announcedDeadline = deadline;
+    }
+    if (reminderAt === undefined || now - reminderAt >= 1000) {
+      const utc = new Date(now).toISOString().slice(0, 19).replace("T", " ");
+      notices.push(`<current_time_reminder>It is ${utc} UTC.</current_time_reminder>`);
+      reminderAt = now;
+    }
+    if (!notices.length) return;
+    const items = role === "user" ? [notices.join("\n\n")] : notices;
+    reminders.set(anchor, previous ? previous.concat(items) : items);
+  }
+
   pi.on("context_with_system", ({ messages }, ctx) => {
     if (!enabled || routeFor(ctx) !== "local") return;
-    const { section: instructions, deadlineText, utc, due } = localInstructions();
-    let last = messages.length - 1;
-    while (last >= 0 && messages[last].role !== "user" && messages[last].role !== "toolResult") last--;
-    const reminder = `<current_time_reminder>It is ${utc} UTC. ${deadlineText}</current_time_reminder>`;
-    const section = last < 0 ? `${instructions}\n\n${reminder}` : instructions;
-    // Only stamp new messages. Rewriting an earlier timestamp invalidates the KV cache.
-    const timed = messages.map((message, index): typeof message => {
-      if (message.role !== "user" && message.role !== "toolResult") return message;
-      const key = `${message.role}:${message.timestamp}:${message.role === "toolResult" ? message.toolCallId : ""}`;
-      let entry = chatReminders.get(index);
-      if (entry?.key !== key) entry = undefined;
-      if (index === last && !entry && due) {
-        entry = { key, text: reminder };
-        chatReminders.set(index, entry);
-      }
-      if (!entry) return message;
-      const content = message.content;
-      if (typeof content === "string") {
-        return message.role === "user" ? { ...message, content: `${content}\n\n${entry.text}` } : message;
-      }
-      return { ...message, content: [...content, { type: "text", text: entry.text }] };
-    });
-    const head = timed[0];
-    if (head?.role === "system") {
-      const sections = { ...head.sections, [STATE]: section };
-      return { messages: [{ ...head, sections }, ...timed.slice(1)] };
+    // Pi folds unsupported mid-conversation system messages back into the prompt.
+    const compat = ctx.model?.compat;
+    const role = compat && "supportsMidConvoSystemMessages" in compat && compat.supportsMidConvoSystemMessages
+      ? "system"
+      : "user";
+    const timed: typeof messages = [];
+    for (const [index, message] of messages.entries()) {
+      timed.push(message);
+      const { timestamp } = message;
+      const call = message.role === "toolResult" ? message.toolCallId : "";
+      const anchor = `${index}:${message.role}:${timestamp}:${call}`;
+      if (index === messages.length - 1) recordTime(anchor, role);
+      for (const content of reminders.get(anchor) ?? []) timed.push({ role, content, timestamp });
     }
-    return { messages: [{ role: "system", content: section, timestamp: head?.timestamp ?? Date.now() }, ...timed] };
+    const head = timed[0];
+    const section = localInstructions();
+    if (head?.role === "system") {
+      timed[0] = { ...head, sections: { ...head.sections, [STATE]: section } };
+    } else {
+      timed.unshift({ role: "system", content: section, timestamp: head?.timestamp ?? 0 });
+    }
+    return { messages: timed };
   });
 
   pi.on("before_provider_request", (event, ctx) => {
@@ -720,18 +726,13 @@ export default function (pi: ExtensionAPI) {
       const role = (item as { role?: string } | null)?.role;
       return role !== "developer" && role !== "system";
     });
-    const { section, deadlineText, due, utc } = localInstructions();
-    const block = `${section}\n\n${deadlineText}`;
-    const reminder = `<current_time_reminder>It is ${utc} UTC.</current_time_reminder>`;
-    input.splice(first < 0 ? input.length : first, 0, { role: "developer", content: block });
+    input.splice(first < 0 ? input.length : first, 0, { role: "developer", content: localInstructions() });
+    recordTime(input.length - 1, "developer");
     // Codex WebSocket continuations require the previous request as an exact prefix.
-    // Keep earlier reminders at their original positions throughout this tool loop.
-    if (due) reminders.set(input.length, reminder);
     const timed: unknown[] = [];
     for (const [index, item] of input.entries()) {
       timed.push(item);
-      const content = reminders.get(index + 1);
-      if (content) timed.push({ role: "developer", content });
+      for (const content of reminders.get(index) ?? []) timed.push({ role: "developer", content });
     }
     return { ...payload, reasoning: { ...payload.reasoning, effort: mode }, input: timed };
   });
