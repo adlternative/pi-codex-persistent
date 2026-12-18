@@ -288,11 +288,13 @@ test("the TUI pauses without a model and follows the global setting after a rese
   await a.session.prompt("/persistent global on");
   assert.ok(f.render()[1].endsWith("本地/模型 • persistent"));
   assert.ok(visibleWidth(f.render(37)[1]) <= 37);
-  a.session.agent.state.model = undefined;
+  // Pi 1.10 needs the agent's model to rebuild tools even when the UI has no selection.
+  const selection = t.mock.getter(a.session, "model", () => undefined);
   await a.session.extensionRunner.emit({ type: "model_select", previousModel: a.model });
-  assert.strictEqual(f.slot.children[0], f.original);
+  assert.ok(f.slot.children[0] === f.original);
   assert.equal(f.statuses.get("codex-persistent"), "∞ Persistent 暂停");
-  await a.session.setModel(a.model);
+  selection.mock.restore();
+  await a.session.extensionRunner.emit({ type: "model_select", model: a.model });
   assert.ok(f.render()[1].endsWith("本地/模型 • persistent"));
   await a.session.prompt("/persistent off");
   assert.strictEqual(f.slot.children[0], f.original);
